@@ -2,17 +2,12 @@
 data/raw/
 .idea/
 .github/
-# Python and notebook leftovers
+
+
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
 
-# Environments and secrets: never commit a key
 .venv/
 .env
 
-# Operating system files
-.DS_Store
-
-# Evidence bundle from tools/snapshot.py: regenerate it, do not commit it
-snapshot.md
