@@ -16,6 +16,8 @@ Rules:
 | ID | Date | Decision in one line | Owner | Reviewed by |
 |---|---|---|---|---|
 | DEC-000 | Example | Cap message length at 64 tokens | Example | Example |
+| DEC-001 | 8th Dec | Dropped conflicts with same text but with different intent | Chaitanya | Chaitanya |
+| DEC-002 | 8th Dec | 22 training tests are repeated in frozen tests. Should we consider or not | Chaitanya | Chaitanya |
 
 ## Entry format
 
