@@ -1,7 +1,6 @@
 """
 Exclusive Day 1 Business Metrics & Rupee-Cost Matrix Generator (PF Owner).
 Computes Day 1 metrics (keyword router & TF-IDF baseline) and saves their Rupee-cost matrices.
-Classic 2017 Kaggle step-by-step style without lambda functions.
 """
 from pathlib import Path
 
@@ -21,9 +20,10 @@ def main():
     # Step 2: Calculate Day 1 custom business metrics table
     day1_df = pd.DataFrame([
         compute_custom_metrics(val_df["queue"], kw_pred, "keyword (Day 1)"),
-        compute_custom_metrics(val_df["queue"], base_pred, "baseline 0.70 (Day 1)"),
+        compute_custom_metrics(
+            val_df["queue"], base_pred, "baseline 0.70 (Day 1)"),
     ])
-    out_csv = ROOT / "results" / "val" / "day1_business_metrics.csv"
+    out_csv = ROOT / "results" / "val" / "business_metrics.csv"
     day1_df.to_csv(out_csv, index=False)
     print(day1_df.to_string(index=False))
     print("\nSaved Day 1 metrics table to %s" % out_csv)

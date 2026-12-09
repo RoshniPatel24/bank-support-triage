@@ -1,7 +1,5 @@
 """
-Custom Business Metrics & Rupee-Cost Confusion Matrix (PF Owner).
-Inspired by Sameer Sir's Project Briefing Transcript.
-Classic 2017 Kaggle step-by-step style without lambda functions.
+Custom Business Metrics & Rupee-Cost Confusion Matrix (PF Owner)
 """
 import argparse
 from pathlib import Path
@@ -11,7 +9,8 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-QUEUES = ["FRAUD", "CARDS", "CHARGES", "TRANSFERS", "TOPUPS", "ACCOUNT", "CASH"]
+QUEUES = ["FRAUD", "CARDS", "CHARGES",
+          "TRANSFERS", "TOPUPS", "ACCOUNT", "CASH"]
 
 
 def compute_custom_metrics(gold_series, pred_series, name):
@@ -96,7 +95,8 @@ def plot_rupee_cost_matrix(gold_series, pred_series, title, out_png):
         for c in range(len(pred_labels)):
             val = cost_matrix[r, c]
             if val > 0:
-                ax.text(c, r, str(val), ha="center", va="center", color="black", fontsize=8)
+                ax.text(c, r, str(val), ha="center",
+                        va="center", color="black", fontsize=8)
 
     plt.colorbar(im, label="Total Cost (Rs)")
     plt.tight_layout()
@@ -115,7 +115,8 @@ def main():
     metrics_df = pd.DataFrame([
         compute_custom_metrics(val_df["queue"], kw_pred, "keyword"),
         compute_custom_metrics(val_df["queue"], base_pred, "baseline (0.70)"),
-        compute_custom_metrics(val_df["queue"], neur_pred, "BankingLSTM (0.80)"),
+        compute_custom_metrics(
+            val_df["queue"], neur_pred, "BankingLSTM (0.80)"),
     ])
     out_csv = ROOT / "results" / "val" / "custom_business_metrics.csv"
     metrics_df.to_csv(out_csv, index=False)
