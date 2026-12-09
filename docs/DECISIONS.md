@@ -16,6 +16,8 @@ Rules:
 | ID | Date | Decision in one line | Owner | Reviewed by |
 |---|---|---|---|---|
 | DEC-000 | Example | Cap message length at 64 tokens | Example | Example |
+| DEC-001 | 8 Dec | Drop every copy of a text that carries two different intents (1 text, 2 rows) | Chaitanya | |
+| DEC-002 | 9 Dec | Drop the 22 training texts that also appear in the frozen test; leave validation unchanged | Chaitanya | |
 
 ## Entry format
 

@@ -27,15 +27,15 @@ Team of three: there is no Product and Field Owner. The PRD goes to the Data Own
 
 Copy one block per member. Each member fills and commits their own block.
 
-### <Name> (<GitHub handle>)
+### <Chaitanya> ([<GitHub handle>](https://github.com/dchaitu/))
 
 | Field | Entry |
 |---|---|
-| Role | |
-| Files I own | |
+| Role | Data and Evaluation Owner|
+| Files I own | data.ipynb, keyword_router.ipynb|
 | Pull requests I authored | <#n, #n> |
 | Pull requests I reviewed | <#n, #n> |
-| Decisions I own | <DEC-00n, DEC-00n> |
+| Decisions I own | <DEC-001, DEC-002> |
 | The one number I will defend, and its file | |
 | My chapter in the main video (start time) | |
 
