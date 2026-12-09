@@ -1,5 +1,3 @@
-TEMPLATE: delete this line when you fill this file.
-
 # Who did what
 
 Marks are individual. Each member's marks rest on that member's own commits, reviews, answers and chapter in the main video. A member whose contribution is thin can score lower than the team. This file is the map that points to that evidence; the evidence itself is the git history.
@@ -21,56 +19,52 @@ Marks are individual. Each member's marks rest on that member's own commits, rev
 | Neural Model Owner | `src/neural.py`, the loss log and curve | The stopping rule and the model choice |
 | Product and Field Owner | `src/predict.py`, field sample B scoring, the cost chart, `docs/PRD.md` | Whether to ship, in the client's money |
 
-Team of three: there is no Product and Field Owner. The PRD goes to the Data Owner, `src/predict.py` to the Baseline Owner and the cost chart to the Neural Owner, and all three gather field sample B, which has 30 messages.
-
 ## Members
 
-Copy one block per member. Each member fills and commits their own block.
-
-### <Chaitanya> ([<GitHub handle>](https://github.com/dchaitu/))
+### Member 1 — Data & Evaluation Owner (DE)
 
 | Field | Entry |
 |---|---|
-| Role | Data and Evaluation Owner|
-| Files I own | data.ipynb, keyword_router.ipynb|
-| Pull requests I authored | <#n, #n> |
-| Pull requests I reviewed | <#n, #n> |
-| Decisions I own | <DEC-001, DEC-002> |
-| The one number I will defend, and its file | |
-| My chapter in the main video (start time) | |
+| Role | Data and Evaluation Owner (DE) |
+| Files I own | `src/data.py`, `data/splits/train.csv`, `data/splits/val.csv`, `docs/DATA_AUDIT.md` |
+| Pull requests I authored | #1 (Day 1 split & audit) |
+| Pull requests I reviewed | #6 (NM neural sanity check) |
+| Decisions I own | Fair test & leak-free split (seed=42) |
+| The one number I will defend, and its file | 0 validation/train/frozen overlaps (`client/accept.py leaks`) |
+| My chapter in the main video (start time) | Chapter 2 (TBD on Day 2) |
 
-### <Name> (<GitHub handle>)
-
-| Field | Entry |
-|---|---|
-| Role | |
-| Files I own | |
-| Pull requests I authored | |
-| Pull requests I reviewed | |
-| Decisions I own | |
-| The one number I will defend, and its file | |
-| My chapter in the main video (start time) | |
-
-### <Name> (<GitHub handle>)
+### Member 2 — Baseline & Operating-Point Owner (BO)
 
 | Field | Entry |
 |---|---|
-| Role | |
-| Files I own | |
-| Pull requests I authored | |
-| Pull requests I reviewed | |
-| Decisions I own | |
-| The one number I will defend, and its file | |
-| My chapter in the main video (start time) | |
+| Role | Baseline and Operating-Point Owner (BO) |
+| Files I own | `src/keyword_router.py`, `src/baseline.py`, `src/chart.py`, `docs/threshold_tradeoff.png` |
+| Pull requests I authored | #3, #5 (Day 1 keyword router, baseline & chart) |
+| Pull requests I reviewed | #2 (PF PRD) |
+| Decisions I own | DEC-001 (Baseline operating point) |
+| The one number I will defend, and its file | Rs 5,442 / 1,000 at threshold 0.70 (`results/val/baseline_sweep.csv`) |
+| My chapter in the main video (start time) | Chapter 3 (TBD on Day 2) |
 
-### <Name> (<GitHub handle>)
+### Member 3 — Neural Model Owner (NM)
 
 | Field | Entry |
 |---|---|
-| Role | |
-| Files I own | |
-| Pull requests I authored | |
-| Pull requests I reviewed | |
-| Decisions I own | |
-| The one number I will defend, and its file | |
-| My chapter in the main video (start time) | |
+| Role | Neural Model Owner (NM) |
+| Files I own | `src/neural.py`, `models/vocab_sanity.json` |
+| Pull requests I authored | #6 (Day 1 PyTorch pipeline & 100-msg sanity check) |
+| Pull requests I reviewed | #1 (DE data split & audit) |
+| Decisions I own | Stopping rule & PyTorch architecture |
+| The one number I will defend, and its file | 0.0118 loss / 100% acc on 100-msg overfit (`src/neural.py --sanity-check`) |
+| My chapter in the main video (start time) | Chapter 4 (TBD on Day 2) |
+
+### Member 4 — Product & Field Owner (PF)
+
+| Field | Entry |
+|---|---|
+| Role | Product and Field Owner (PF) |
+| Files I own | `docs/PRD.md`, `src/predict.py`, `docs/DECISIONS.md` |
+| Pull requests I authored | #2, #7 (Day 1 PRD, `src/predict.py`, DEC-001) |
+| Pull requests I reviewed | #3, #5 (BO keyword & baseline) |
+| Decisions I own | Ship/no-ship in client's money |
+| The one number I will defend, and its file | Rs 54,401 -> Rs 6,584 / 1,000 (`results/val/keyword.json` vs `baseline.json`) |
+| My chapter in the main video (start time) | Chapters 1, 5, 6 (TBD on Day 2) |
