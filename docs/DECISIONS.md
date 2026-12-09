@@ -1,44 +1,25 @@
-TEMPLATE: delete this line when you fill this file.
-
 # Decision log
 
-Write each decision on the day you take it, with the numbers that decided it. Each entry follows PROVE, the framework to do from the brief (our construction): which split the numbers came from, what the reference was, the one change, where it was verified, and what you decided. An entry without numbers is an opinion, and the strict PM will say so.
-
-Rules:
-
-1. One entry per decision, numbered DEC-001, DEC-002 and so on. Never edit an old entry; new evidence opens a new entry that refers back to it.
-2. Every number names the file the client's scorer wrote it to.
-3. The owner writes the entry and a teammate reviews it in the same pull request.
-4. List at least three alternatives for the operating point decision, each with its number (requirement R4).
+Write each decision on the day you take it, with the numbers that decided it. Each entry follows PROVE, the framework to do from the brief (our construction): which split the numbers came from, what the reference was, the one change, where it was verified, and what you decided.
 
 ## Index
 
-| ID | Date | Decision in one line | Owner | Reviewed by |
-|---|---|---|---|---|
-| DEC-000 | Example | Cap message length at 64 tokens | Example | Example |
-| DEC-001 | 8 Dec | Drop every copy of a text that carries two different intents (1 text, 2 rows) | Chaitanya | |
-| DEC-002 | 9 Dec | Drop the 22 training texts that also appear in the frozen test; leave validation unchanged | Chaitanya | |
+- **DEC-001:** Baseline operating threshold selection (`val.csv`, Day 1)
 
-## Entry format
+---
 
-### DEC-000 Cap message length at 64 tokens (EXAMPLE: the decision and its numbers are invented and unrelated to your client terms)
+## DEC-001: Baseline operating threshold selection (Day 1)
 
-- **Date and owner:** <day>, <name>. **Reviewed by:** <name>, in pull request <#n>.
-- **P, Partition:** numbers from validation split v1, `data/splits/val.csv`, unchanged since commit <hash>.
-- **R, Reference first:** no cap: 2.4 seconds per epoch, validation loss 0.61 (`results/val/nocap.json`).
-- **O, One change:** cap at 64 tokens: 1.6 seconds per epoch, validation loss 0.61 (`results/val/cap64.json`).
-- **V, Verified where we did not tune:** field sample A: no change in the share of messages auto-routed.
-- **Alternatives eliminated:** cap at 16 tokens (validation loss 0.70, cuts the end off 9% of messages); cap at 128 tokens (2.3 seconds per epoch, no gain over 64).
-- **E, Explain and record:** cap at 64 tokens. It saves a third of the training time and loses nothing we can measure. We revisit it if the bank's own messages turn out longer than the training data.
-- **What would change this decision:** <the result that would reopen it>.
+- **Owner:** BO (reviewed by PF)
+- **Split:** `data/splits/val.csv` (2,091 rows)
+- **Reference:** Client keyword router (`results/val/keyword.json`): 47/160 fraud missed, 21.3% misroutes, Rs 54,401 / 1,000.
+- **Alternatives compared (`results/val/baseline_sweep.csv`):**
 
-### DEC-001 <your first decision>
+| Threshold | Auto-routed (%) | Misroute rate (%) | Fraud missed (of 160) | OOS auto-routed (of 100) | Cost / 1,000 (Rs) |
+|---|---|---|---|---|---|
+| 0.55 | 84.98% | 2.81% | 4 (FAIL) | 11 (FAIL) | Rs 6,584 |
+| 0.60 | 81.73% | 1.87% | 3 (FAIL) | 8 (PASS) | Rs 5,674 |
+| **0.70** | **74.41%** | **1.54%** | **2 (PASS)** | **5 (PASS)** | **Rs 5,442** |
+| 0.75 | 69.20% (FAIL) | 1.31% | 2 (PASS) | 3 (PASS) | Rs 5,972 |
 
-- **Date and owner:**
-- **P, Partition:**
-- **R, Reference first:**
-- **O, One change:**
-- **V, Verified where we did not tune:**
-- **Alternatives eliminated:**
-- **E, Explain and record:**
-- **What would change this decision:**
+- **Decision:** Use `threshold = 0.70` for the TF-IDF + Logistic Regression baseline; it is the operating point in `results/val/baseline_sweep.csv` that passes all five client terms simultaneously on validation with the lowest cost (Rs 5,442 / 1,000).

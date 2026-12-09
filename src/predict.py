@@ -1,0 +1,85 @@
+"""
+Single-message triage CLI using saved model without retraining (PF Owner).
+Supports --backend baseline (TF-IDF + LogReg) and --backend neural (BankingLSTM).
+Classic 2017 Kaggle step-by-step style without lambda functions.
+"""
+import argparse
+import json
+import re
+from pathlib import Path
+
+import joblib
+import numpy as np
+import torch
+
+from neural import BankingLSTM, QUEUES, encode_text_with_len
+
+ROOT = Path(__file__).resolve().parent.parent
+BASELINE_MODEL = ROOT / "models" / "baseline.joblib"
+NEURAL_MODEL = ROOT / "models" / "neural.pt"
+NEURAL_VOCAB = ROOT / "models" / "neural_vocab.json"
+
+
+def is_nonsense_or_empty(text):
+    """Return True if message is empty, whitespace-only, or has no real words."""
+    if text is None or str(text).strip() == "":
+        return True
+    words = re.findall(r"[a-zA-Z]{2,}", str(text))
+    return len(words) == 0
+
+
+def predict_baseline(text, model_path=BASELINE_MODEL, threshold=0.70):
+    """Route one message with the saved TF-IDF + Logistic Regression model."""
+    model = joblib.load(model_path)
+    probs = model.predict_proba([text])[0]
+    best_idx = int(np.argmax(probs))
+    conf = float(probs[best_idx])
+    if conf < threshold:
+        return "HUMAN", conf
+    return str(model.classes_[best_idx]), conf
+
+
+def predict_neural(text, model_path=NEURAL_MODEL, vocab_path=NEURAL_VOCAB, threshold=0.80):
+    """Route one message with the saved BankingLSTM model."""
+    with open(vocab_path, encoding="utf-8") as f:
+        vocab = json.load(f)
+    model = BankingLSTM(len(vocab), num_classes=len(QUEUES))
+    model.load_state_dict(torch.load(model_path, map_location="cpu", weights_only=True))
+    model.eval()
+
+    ids, real_len = encode_text_with_len(text, vocab)
+    x_tensor = torch.tensor([ids], dtype=torch.long)
+    len_tensor = torch.tensor([real_len], dtype=torch.long)
+    with torch.no_grad():
+        logits = model(x_tensor, len_tensor)
+        probs = torch.softmax(logits, dim=1)[0].numpy()
+
+    best_idx = int(np.argmax(probs))
+    conf = float(probs[best_idx])
+    if conf < threshold:
+        return "HUMAN", conf
+    return QUEUES[best_idx], conf
+
+
+def predict_message(text, backend="baseline", threshold=None):
+    """Route a single message to a queue or HUMAN."""
+    if is_nonsense_or_empty(text):
+        return "HUMAN", 0.0
+
+    if backend == "neural":
+        thr = 0.80 if threshold is None else threshold
+        return predict_neural(text, threshold=thr)
+
+    thr = 0.70 if threshold is None else threshold
+    return predict_baseline(text, threshold=thr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Route one support message.")
+    parser.add_argument("--text", type=str, required=True, help="Customer support message")
+    parser.add_argument("--backend", choices=["baseline", "neural"], default="baseline")
+    parser.add_argument("--threshold", type=float, default=None)
+    args = parser.parse_args()
+
+    queue, confidence = predict_message(args.text, args.backend, args.threshold)
+    print("Queue: %s | Confidence: %.4f" % (queue, confidence))
