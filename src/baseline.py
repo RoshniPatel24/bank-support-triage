@@ -132,8 +132,14 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=ROOT / "results" / "val" / "baseline.csv")
     parser.add_argument("--sweep", type=Path, default=ROOT / "results" / "val" / "baseline_sweep.csv")
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    parser.add_argument("--predict-only", action="store_true")
+    parser.add_argument("--input", type=Path, default=None)
     args = parser.parse_args()
 
-    trained_model = train_baseline(args.train, args.model)
-    predict_with_threshold(trained_model, args.val, args.out, args.threshold)
-    sweep_thresholds(trained_model, args.val, args.sweep)
+    if args.predict_only:
+        loaded_model = joblib.load(args.model)
+        predict_with_threshold(loaded_model, args.input, args.out, args.threshold)
+    else:
+        trained_model = train_baseline(args.train, args.model)
+        predict_with_threshold(trained_model, args.val, args.out, args.threshold)
+        sweep_thresholds(trained_model, args.val, args.sweep)
