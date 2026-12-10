@@ -1,6 +1,6 @@
 """
-PyTorch text classifier pipeline & 100-message sanity check (NM Owner).
-Classic step-by-step script style without lambda functions.
+PyTorch CostWeightedBiLSTM classifier: full training, early stopping, loss curve, and inference (NM Owner).
+Uses BiLSTMMaxPoolClassifier with FRAUD loss weight = 3.0 (from Model 10 / Model 12 experiments).
 """
 import argparse
 import json
@@ -9,24 +9,35 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from sklearn.metrics import classification_report
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
 ROOT = Path(__file__).resolve().parent.parent
-QUEUES = ["FRAUD", "CARDS", "CHARGES", "TRANSFERS", "TOPUPS", "ACCOUNT", "CASH"]
+QUEUES = ["FRAUD", "CARDS", "CHARGES",
+          "TRANSFERS", "TOPUPS", "ACCOUNT", "CASH"]
 
 QUEUE_TO_IDX = {}
 for idx, q in enumerate(QUEUES):
     QUEUE_TO_IDX[q] = idx
 
+# --- Settings ---
 SEED = 42
 MAX_VOCAB = 8000
+MIN_FREQ = 2
 MAX_LEN = 48
 EMBED_DIM = 64
-SANITY_EPOCHS = 30
+HIDDEN_DIM = 48
+BATCH_SIZE = 64
+LR = 0.003
+MAX_EPOCHS = 25
+PATIENCE = 3
+FRAUD_WEIGHT = 3.0
+DEFAULT_THRESHOLD = 0.80
 
 
 def set_seed(seed=SEED):
@@ -41,12 +52,11 @@ def tokenize(text):
     return re.findall(r"[a-z0-9]+", str(text).lower())
 
 
-def build_vocab(texts, max_vocab, min_freq):
+def build_vocab(texts, max_vocab=MAX_VOCAB, min_freq=MIN_FREQ):
     """Build word -> index dictionary with <PAD>=0 and <UNK>=1."""
     counts = Counter()
     for text in texts:
-        tokens = tokenize(text)
-        counts.update(tokens)
+        counts.update(tokenize(text))
 
     vocab = {"<PAD>": 0, "<UNK>": 1}
     for tok, freq in counts.most_common(max_vocab - 2):
@@ -56,8 +66,8 @@ def build_vocab(texts, max_vocab, min_freq):
     return vocab
 
 
-def encode_text(text, vocab, max_len):
-    """Convert text string into a fixed-length list of integer IDs."""
+def encode_text_with_len(text, vocab, max_len=MAX_LEN):
+    """Convert text string into a fixed-length list of IDs and real token length (>=1)."""
     tokens = tokenize(text)[:max_len]
     ids = []
     for tok in tokens:
@@ -65,94 +75,302 @@ def encode_text(text, vocab, max_len):
             ids.append(vocab[tok])
         else:
             ids.append(1)  # <UNK>
+    real_len = max(1, len(ids))
     while len(ids) < max_len:
         ids.append(0)  # <PAD>
-    return ids
+    return ids, real_len
 
 
 class TriageDataset(Dataset):
-    """Simple PyTorch Dataset holding encoded texts and integer labels."""
+    """PyTorch Dataset holding encoded texts, real lengths, and integer labels."""
 
-    def __init__(self, texts, labels, vocab, max_len):
+    def __init__(self, texts, labels, vocab, max_len=MAX_LEN):
         encoded_rows = []
+        lengths = []
         for t in texts:
-            encoded_rows.append(encode_text(t, vocab, max_len))
+            ids, real_len = encode_text_with_len(t, vocab, max_len)
+            encoded_rows.append(ids)
+            lengths.append(real_len)
         self.x = torch.tensor(encoded_rows, dtype=torch.long)
+        self.lengths = torch.tensor(lengths, dtype=torch.long)
         self.y = torch.tensor(labels, dtype=torch.long)
 
     def __len__(self):
         return len(self.y)
 
     def __getitem__(self, idx):
-        return self.x[idx], self.y[idx]
+        return self.x[idx], self.lengths[idx], self.y[idx]
 
 
-class MeanPoolClassifier(nn.Module):
-    """Embedding layer + masked average pooling + linear layer."""
+class BiLSTMMaxPoolClassifier(nn.Module):
+    """Bidirectional LSTM + Masked Max-Pooling + Dense classifier."""
 
-    def __init__(self, vocab_size, embed_dim, num_classes):
-        super(MeanPoolClassifier, self).__init__()
-        self.emb = nn.Embedding(vocab_size, embed_dim, padding_idx=0)
-        self.head = nn.Linear(embed_dim, num_classes)
+    def __init__(self, vocab_size, num_classes=7):
+        super(BiLSTMMaxPoolClassifier, self).__init__()
+        self.emb = nn.Embedding(vocab_size, EMBED_DIM, padding_idx=0)
+        self.lstm = nn.LSTM(EMBED_DIM, HIDDEN_DIM,
+                            batch_first=True, bidirectional=True)
+        self.classifier = nn.Sequential(
+            nn.Dropout(0.3),
+            nn.Linear(HIDDEN_DIM * 2, 32),
+            nn.ReLU(),
+            nn.Linear(32, num_classes),
+        )
 
-    def forward(self, x):
-        mask = (x != 0).unsqueeze(-1).float()
-        emb = self.emb(x) * mask
-        summed = emb.sum(dim=1)
-        counts = mask.sum(dim=1).clamp(min=1.0)
-        pooled = summed / counts
-        return self.head(pooled)
+    def forward(self, word_ids, lengths):
+        out, _ = self.lstm(self.emb(word_ids))
+        mask = (word_ids != 0).unsqueeze(-1)
+        out = out.masked_fill(~mask, -1e9)
+        pooled = out.max(dim=1).values
+        return self.classifier(pooled)
 
 
-def run_sanity_check(train_csv):
-    """Overfit 100 in-scope messages to verify the PyTorch loop works."""
+# Alias for backward compatibility
+BankingLSTM = BiLSTMMaxPoolClassifier
+
+
+def evaluate_loss(model, loader, loss_fn):
+    """Compute average loss and accuracy on a DataLoader."""
+    model.eval()
+    total_loss = 0.0
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for bx, blen, by in loader:
+            logits = model(bx, blen)
+            loss = loss_fn(logits, by)
+            total_loss += loss.item() * len(by)
+            preds = logits.argmax(dim=1)
+            correct += int((preds == by).sum())
+            total += len(by)
+    return total_loss / float(total), correct / float(total)
+
+
+def plot_loss_curve(log_df, out_png):
+    """Plot train vs. validation loss curve and save PNG."""
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(log_df["epoch"], log_df["train_loss"],
+            marker="o", label="Train loss")
+    ax.plot(log_df["epoch"], log_df["val_loss"],
+            marker="s", label="Validation loss")
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Cross-Entropy Loss (FRAUD 3x)")
+    ax.set_title("CostWeighted BiLSTM+MaxPool: Train vs Validation Loss")
+    ax.legend()
+    plt.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out_png, dpi=150)
+    plt.close(fig)
+    print("Saved loss curve to %s" % out_png)
+
+
+def predict_probs(model, texts, vocab):
+    """Return softmax probability matrix [N, 7] for a list of texts."""
+    model.eval()
+    encoded_rows = []
+    lengths = []
+    for t in texts:
+        ids, real_len = encode_text_with_len(t, vocab, MAX_LEN)
+        encoded_rows.append(ids)
+        lengths.append(real_len)
+    x_tensor = torch.tensor(encoded_rows, dtype=torch.long)
+    len_tensor = torch.tensor(lengths, dtype=torch.long)
+    with torch.no_grad():
+        logits = model(x_tensor, len_tensor)
+        probs = torch.softmax(logits, dim=1).numpy()
+    return probs
+
+
+def predict_file(input_csv, out_csv, model_path, vocab_path, threshold):
+    """Run saved CostWeighted BiLSTM model on an input CSV and write id,queue,confidence."""
+    with open(vocab_path, encoding="utf-8") as f:
+        vocab = json.load(f)
+    model = BiLSTMMaxPoolClassifier(len(vocab), num_classes=len(QUEUES))
+    model.load_state_dict(torch.load(
+        model_path, map_location="cpu", weights_only=True))
+
+    df = pd.read_csv(input_csv)
+    probs = predict_probs(model, df["text"].fillna("").tolist(), vocab)
+
+    preds = []
+    confs = []
+    for i in range(len(df)):
+        best_idx = int(np.argmax(probs[i]))
+        best_prob = float(probs[i][best_idx])
+        if best_prob >= threshold:
+            preds.append(QUEUES[best_idx])
+        else:
+            preds.append("HUMAN")
+        confs.append(round(best_prob, 4))
+
+    out_df = pd.DataFrame(
+        {"id": df["id"], "queue": preds, "confidence": confs})
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    out_df.to_csv(out_csv, index=False)
+    print("Wrote %d neural predictions (threshold=%.2f) to %s" %
+          (len(out_df), threshold, out_csv))
+
+
+def sweep_neural_thresholds(probs, val_df, sweep_csv):
+    """Sweep confidence thresholds on validation and save trade-off metrics."""
+    gold = val_df["queue"].values
+    n = len(gold)
+    records = []
+    thresholds = [0.40, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80]
+
+    for thr in thresholds:
+        auto_count = 0
+        mis_count = 0
+        fraud_missed = 0
+        oos_auto = 0
+        humans = 0
+        for i in range(n):
+            best_idx = int(np.argmax(probs[i]))
+            if float(probs[i][best_idx]) >= thr:
+                pred = QUEUES[best_idx]
+                auto_count += 1
+                if pred != gold[i]:
+                    mis_count += 1
+                if gold[i] == "FRAUD" and pred != "FRAUD":
+                    fraud_missed += 1
+                if gold[i] == "OUT_OF_SCOPE":
+                    oos_auto += 1
+            else:
+                humans += 1
+
+        cost = (mis_count * 40 + humans * 12 +
+                fraud_missed * 2000) / float(n) * 1000.0
+        auto_share = auto_count / float(n)
+        mis_rate = mis_count / float(auto_count) if auto_count > 0 else 0.0
+        records.append({
+            "threshold": thr,
+            "auto_share": round(auto_share, 4),
+            "misroute_rate": round(mis_rate, 4),
+            "fraud_missed": fraud_missed,
+            "oos_auto": oos_auto,
+            "cost_per_1000": round(cost, 2),
+        })
+
+    sweep_csv.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(records).to_csv(sweep_csv, index=False)
+    print("Saved neural threshold sweep to %s" % sweep_csv)
+
+
+def train_full(train_csv, val_csv, model_out, vocab_out, threshold):
+    """Train CostWeightedBiLSTM with early stopping on validation loss."""
     set_seed(SEED)
-    df = pd.read_csv(train_csv)
-    in_scope = df[df["queue"].isin(QUEUE_TO_IDX)].sample(n=100, random_state=SEED)
+    train_df = pd.read_csv(train_csv)
+    val_df = pd.read_csv(val_csv)
 
-    texts = in_scope["text"].tolist()
-    labels = []
-    for q in in_scope["queue"]:
-        labels.append(QUEUE_TO_IDX[q])
+    tr_in = train_df[train_df["queue"].isin(QUEUE_TO_IDX)].copy()
+    va_in = val_df[val_df["queue"].isin(QUEUE_TO_IDX)].copy()
 
-    vocab = build_vocab(texts, max_vocab=MAX_VOCAB, min_freq=1)
-    dataset = TriageDataset(texts, labels, vocab, MAX_LEN)
-    loader = DataLoader(dataset, batch_size=16, shuffle=True)
+    tr_texts = tr_in["text"].fillna("").tolist()
+    tr_labels = [QUEUE_TO_IDX[q] for q in tr_in["queue"]]
+    va_texts = va_in["text"].fillna("").tolist()
+    va_labels = [QUEUE_TO_IDX[q] for q in va_in["queue"]]
 
-    model = MeanPoolClassifier(len(vocab), EMBED_DIM, len(QUEUES))
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
-    loss_fn = nn.CrossEntropyLoss()
+    vocab = build_vocab(tr_texts)
+    tr_ds = TriageDataset(tr_texts, tr_labels, vocab)
+    va_ds = TriageDataset(va_texts, va_labels, vocab)
+    tr_loader = DataLoader(tr_ds, batch_size=BATCH_SIZE, shuffle=True)
+    va_loader = DataLoader(va_ds, batch_size=BATCH_SIZE, shuffle=False)
 
-    for epoch in range(1, SANITY_EPOCHS + 1):
+    model = BiLSTMMaxPoolClassifier(len(vocab), num_classes=len(QUEUES))
+    class_weights = torch.tensor(
+        [FRAUD_WEIGHT, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], dtype=torch.float)
+    optimizer = torch.optim.Adam(model.parameters(), lr=LR)
+    loss_fn = nn.CrossEntropyLoss(weight=class_weights)
+
+    best_val_loss = float("inf")
+    best_epoch = 0
+    wait = 0
+    logs = []
+    model_out.parent.mkdir(parents=True, exist_ok=True)
+
+    for epoch in range(1, MAX_EPOCHS + 1):
         model.train()
         total_loss = 0.0
-        correct = 0
-        for batch_x, batch_y in loader:
+        for bx, blen, by in tr_loader:
             optimizer.zero_grad()
-            logits = model(batch_x)
-            loss = loss_fn(logits, batch_y)
+            logits = model(bx, blen)
+            loss = loss_fn(logits, by)
             loss.backward()
             optimizer.step()
+            total_loss += loss.item() * len(by)
 
-            total_loss += loss.item() * len(batch_y)
-            preds = logits.argmax(dim=1)
-            correct += int((preds == batch_y).sum())
+        tr_loss = total_loss / float(len(tr_ds))
+        va_loss, va_acc = evaluate_loss(model, va_loader, loss_fn)
+        logs.append({
+            "epoch": epoch,
+            "train_loss": round(tr_loss, 4),
+            "val_loss": round(va_loss, 4),
+            "val_acc": round(va_acc, 4),
+        })
+        print("Epoch %02d | train_loss=%.4f | val_loss=%.4f | val_acc=%.4f" %
+              (epoch, tr_loss, va_loss, va_acc))
 
-        if epoch in (1, 10, 20, SANITY_EPOCHS):
-            avg_loss = total_loss / float(len(dataset))
-            acc = correct / float(len(dataset))
-            print("Epoch %02d | loss=%.4f | acc=%.3f" % (epoch, avg_loss, acc))
+        if va_loss < best_val_loss - 0.0005:
+            best_val_loss = va_loss
+            best_epoch = epoch
+            wait = 0
+            torch.save(model.state_dict(), model_out)
+        else:
+            wait += 1
+            if wait >= PATIENCE:
+                print("Early stopping triggered at epoch %d (best epoch=%d, val_loss=%.4f)" % (
+                    epoch, best_epoch, best_val_loss))
+                break
 
-    vocab_out = ROOT / "models" / "vocab_sanity.json"
     vocab_out.parent.mkdir(parents=True, exist_ok=True)
     with open(vocab_out, "w", encoding="utf-8") as f:
         json.dump(vocab, f, indent=2)
-    print("Sanity check complete (vocab size=%d)." % len(vocab))
+
+    log_df = pd.DataFrame(logs)
+    log_csv = ROOT / "results" / "val" / "neural_loss_log.csv"
+    log_csv.parent.mkdir(parents=True, exist_ok=True)
+    log_df.to_csv(log_csv, index=False)
+    plot_loss_curve(log_df, ROOT / "docs" / "neural_loss_curve.png")
+
+    model.load_state_dict(torch.load(
+        model_out, map_location="cpu", weights_only=True))
+    val_probs = predict_probs(model, val_df["text"].fillna("").tolist(), vocab)
+    sweep_neural_thresholds(val_probs, val_df, ROOT /
+                            "results" / "val" / "neural_sweep.csv")
+    predict_file(val_csv, ROOT / "results" / "val" /
+                 "neural.csv", model_out, vocab_out, threshold)
+
+    preds_thr = []
+    for i in range(len(val_probs)):
+        best_idx = int(np.argmax(val_probs[i]))
+        if float(val_probs[i][best_idx]) >= threshold:
+            preds_thr.append(QUEUES[best_idx])
+        else:
+            preds_thr.append("HUMAN")
+    print("\nPer-class Precision & Recall at threshold=%.2f:" % threshold)
+    print(classification_report(
+        val_df["queue"].values, preds_thr, labels=QUEUES, zero_division=0))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--train", type=Path, default=ROOT / "data" / "splits" / "train.csv")
-    parser.add_argument("--sanity-check", action="store_true", help="Overfit 100 messages")
+    parser.add_argument("--train", type=Path, default=ROOT /
+                        "data" / "splits" / "train.csv")
+    parser.add_argument("--val", type=Path, default=ROOT /
+                        "data" / "splits" / "val.csv")
+    parser.add_argument("--model", type=Path,
+                        default=ROOT / "models" / "neural.pt")
+    parser.add_argument("--vocab", type=Path, default=ROOT /
+                        "models" / "neural_vocab.json")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    parser.add_argument("--predict-only", action="store_true")
+    parser.add_argument("--input", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
-    run_sanity_check(args.train)
+
+    if args.predict_only:
+        predict_file(args.input, args.out, args.model,
+                     args.vocab, args.threshold)
+    else:
+        train_full(args.train, args.val, args.model,
+                   args.vocab, args.threshold)
